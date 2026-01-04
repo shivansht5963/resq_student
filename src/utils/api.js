@@ -6,6 +6,8 @@ const RESQ_AUTH_TOKEN_KEY = 'resq_auth_token';
 
 const ERP_BASE_URL = 'https://erp-9pbn.onrender.com/api/v1';
 const ERP_AUTH_TOKEN_KEY = 'erp_auth_token';
+const ERP_USER_ID_KEY = 'erp_user_id';
+const ERP_STUDENT_ID_KEY = 'erp_student_id';
 
 export const getResqToken = async () => {
   try {
@@ -55,6 +57,50 @@ export const setErpToken = async (token) => {
   }
 };
 
+export const getErpUserId = async () => {
+  try {
+    const id = await SecureStore.getItemAsync(ERP_USER_ID_KEY);
+    return id;
+  } catch (error) {
+    console.error('Error retrieving ERP user id:', error);
+    return null;
+  }
+};
+
+export const setErpUserId = async (id) => {
+  try {
+    if (id !== undefined && id !== null) {
+      await SecureStore.setItemAsync(ERP_USER_ID_KEY, String(id));
+    } else {
+      await SecureStore.deleteItemAsync(ERP_USER_ID_KEY);
+    }
+  } catch (error) {
+    console.error('Error storing ERP user id:', error);
+  }
+};
+
+export const getErpStudentId = async () => {
+  try {
+    const id = await SecureStore.getItemAsync(ERP_STUDENT_ID_KEY);
+    return id;
+  } catch (error) {
+    console.error('Error retrieving ERP student id:', error);
+    return null;
+  }
+};
+
+export const setErpStudentId = async (id) => {
+  try {
+    if (id !== undefined && id !== null) {
+      await SecureStore.setItemAsync(ERP_STUDENT_ID_KEY, String(id));
+    } else {
+      await SecureStore.deleteItemAsync(ERP_STUDENT_ID_KEY);
+    }
+  } catch (error) {
+    console.error('Error storing ERP student id:', error);
+  }
+};
+
 const resqApiRequest = async (endpoint, options = {}) => {
   const token = await getResqToken();
   const url = `${RESQ_BASE_URL}${endpoint}`;
@@ -71,7 +117,19 @@ const resqApiRequest = async (endpoint, options = {}) => {
   try {
     const response = await fetch(url, { ...options, headers });
 
-    const data = await response.json();
+    let data;
+    const contentType = response.headers.get('content-type');
+
+    if (contentType && contentType.includes('application/json')) {
+      data = await response.json();
+    } else {
+      const text = await response.text();
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { message: text };
+      }
+    }
 
     if (!response.ok) {
       // Handle specific error codes
@@ -127,15 +185,6 @@ const resqApiRequest = async (endpoint, options = {}) => {
       throw error;
     }
 
-    if (error instanceof SyntaxError) {
-      throw {
-        status: 500,
-        message: 'Invalid server response. Please try again.',
-        type: 'PARSE_ERROR',
-        detail: error.message,
-      };
-    }
-
     throw {
       status: 0,
       message: 'Network error. Please check your connection.',
@@ -161,7 +210,19 @@ const erpApiRequest = async (endpoint, options = {}) => {
   try {
     const response = await fetch(url, { ...options, headers });
 
-    const data = await response.json();
+    let data;
+    const contentType = response.headers.get('content-type');
+
+    if (contentType && contentType.includes('application/json')) {
+      data = await response.json();
+    } else {
+      const text = await response.text();
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { message: text };
+      }
+    }
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -216,15 +277,6 @@ const erpApiRequest = async (endpoint, options = {}) => {
       throw error;
     }
 
-    if (error instanceof SyntaxError) {
-      throw {
-        status: 500,
-        message: 'Invalid server response. Please try again.',
-        type: 'PARSE_ERROR',
-        detail: error.message,
-      };
-    }
-
     throw {
       status: 0,
       message: 'Network error. Please check your connection.',
@@ -232,6 +284,22 @@ const erpApiRequest = async (endpoint, options = {}) => {
       detail: error.message || 'No internet connection',
     };
   }
+};
+
+const ensureStudentId = async (studentId) => {
+  if (studentId) {
+    return studentId;
+  }
+  const storedId = await getErpStudentId();
+  if (storedId) {
+    return storedId;
+  }
+  throw {
+    status: 400,
+    message: 'Student ID not available',
+    type: 'MISSING_STUDENT_ID',
+    detail: 'Login to ERP again to fetch student data',
+  };
 };
 
 export const loginUser = async (email, password) => {
@@ -279,9 +347,14 @@ export const loginErpUser = async (email, password) => {
 
     const token = result?.data?.auth_token || result?.data?.token;
     const role = result?.data?.role;
+    const userId = result?.data?.user_id;
 
     if (result.success && result.data && token && role === 'student') {
       await setErpToken(token);
+      if (userId !== undefined && userId !== null) {
+        await setErpUserId(userId);
+        await setErpStudentId(userId);
+      }
       return result.data;
     } else if (result.success && result.data && role && role !== 'student') {
       throw {
@@ -309,6 +382,183 @@ export const loginErpUser = async (email, password) => {
       type: 'LOGIN_ERROR',
       detail: error.message || String(error),
     };
+  }
+};
+
+export const getErpProfile = async () => {
+  try {
+    const result = await erpApiRequest('/auth/profile/');
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const updateErpProfile = async (profileData) => {
+  try {
+    const result = await erpApiRequest('/auth/profile/', {
+      method: 'PUT',
+      body: JSON.stringify(profileData),
+    });
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const changeErpPassword = async (passwordData) => {
+  try {
+    const result = await erpApiRequest('/auth/change-password/', {
+      method: 'POST',
+      body: JSON.stringify(passwordData),
+    });
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const logoutErpUser = async () => {
+  try {
+    await erpApiRequest('/auth/logout/', {
+      method: 'POST',
+    });
+    await setErpToken(null);
+    await setErpUserId(null);
+    await setErpStudentId(null);
+    return { success: true };
+  } catch (error) {
+    await setErpToken(null);
+    await setErpUserId(null);
+    await setErpStudentId(null);
+    throw error;
+  }
+};
+
+export const getErpStudents = async () => {
+  try {
+    const result = await erpApiRequest('/students/');
+    const data = result.data;
+    if (data && Array.isArray(data.results)) {
+      return data.results;
+    }
+    if (Array.isArray(data)) {
+      return data;
+    }
+    return [];
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const getErpStudentDetails = async (studentId) => {
+  try {
+    const id = await ensureStudentId(studentId);
+    const result = await erpApiRequest(`/students/${id}/`);
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const getErpStudentAttendance = async (studentId) => {
+  try {
+    const id = await ensureStudentId(studentId);
+    const result = await erpApiRequest(`/students/${id}/attendance/`);
+    const data = result.data;
+    if (Array.isArray(data)) {
+      return data;
+    }
+    if (data && Array.isArray(data.value)) {
+      return data.value;
+    }
+    return [];
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const getErpStudentMarks = async (studentId) => {
+  try {
+    const id = await ensureStudentId(studentId);
+    const result = await erpApiRequest(`/students/${id}/marks/`);
+    const data = result.data;
+    if (Array.isArray(data)) {
+      return data;
+    }
+    if (data && Array.isArray(data.value)) {
+      return data.value;
+    }
+    return [];
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const getErpStudentFeesStatus = async (studentId) => {
+  try {
+    const id = await ensureStudentId(studentId);
+    const result = await erpApiRequest(`/students/${id}/fees/`);
+    return result.data;
+  } catch (error) {
+    if (error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+};
+
+export const getErpStudentFeePayments = async (studentId) => {
+  try {
+    const id = await ensureStudentId(studentId);
+    const result = await erpApiRequest(`/students/${id}/fee-payments/`);
+    return result.data;
+  } catch (error) {
+    if (error.status === 404) {
+      return [];
+    }
+    throw error;
+  }
+};
+
+export const getErpNotifications = async () => {
+  try {
+    const result = await erpApiRequest('/notifications/');
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const getErpNotificationDetail = async (notificationId) => {
+  try {
+    const result = await erpApiRequest(`/notifications/${notificationId}/`);
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const markErpNotificationRead = async (notificationId) => {
+  try {
+    const result = await erpApiRequest(`/notifications/${notificationId}/mark_read/`, {
+      method: 'PUT',
+      body: JSON.stringify({}),
+    });
+    return result.data;
+  } catch (error) {
+    throw error;
+  }
+};
+
+export const deleteErpNotification = async (notificationId) => {
+  try {
+    await erpApiRequest(`/notifications/${notificationId}/`, {
+      method: 'DELETE',
+    });
+    return { success: true };
+  } catch (error) {
+    throw error;
   }
 };
 
@@ -797,10 +1047,16 @@ export const getIncidentEvents = async (incidentId, eventType = null, limit = 50
 export default {
   getResqToken,
   setResqToken,
+  getErpUserId,
+  setErpUserId,
+  getErpStudentId,
+  setErpStudentId,
   getErpToken,
   setErpToken,
   loginUser,
+  loginErpUser,
   logoutUser,
+  logoutErpUser,
   getBeacons,
   reportSOS,
   reportIncident,
@@ -811,4 +1067,17 @@ export default {
   getIncidentEvents,
   getConversationMessages,
   sendMessage,
+  getErpProfile,
+  updateErpProfile,
+  changeErpPassword,
+  getErpStudents,
+  getErpStudentDetails,
+  getErpStudentAttendance,
+  getErpStudentMarks,
+  getErpStudentFeesStatus,
+  getErpStudentFeePayments,
+  getErpNotifications,
+  getErpNotificationDetail,
+  markErpNotificationRead,
+  deleteErpNotification,
 };
